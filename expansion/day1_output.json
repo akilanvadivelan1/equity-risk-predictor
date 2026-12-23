@@ -1,0 +1,292 @@
+{
+  "AAPL": {
+    "cik": "0000320193",
+    "entity": "Apple Inc.",
+    "metrics": {
+      "net_income": {
+        "tag": "NetIncomeLoss",
+        "years": [
+          {
+            "fiscal_year": 2024,
+            "period_end": "2024-09-28",
+            "value_usd": 93736000000,
+            "filed": "2026-11-03",
+            "accession": "0000320193-26-000026"
+          },
+          {
+            "fiscal_year": 2025,
+            "period_end": "2025-09-27",
+            "value_usd": 112010000000,
+            "filed": "2026-11-03",
+            "accession": "0000320193-26-000026"
+          },
+          {
+            "fiscal_year": 2026,
+            "period_end": "2026-09-26",
+            "value_usd": 132175000000,
+            "filed": "2026-11-03",
+            "accession": "0000320193-26-000026"
+          }
+        ]
+      },
+      "operating_cash_flow": {
+        "tag": "NetCashProvidedByUsedInOperatingActivities",
+        "years": [
+          {
+            "fiscal_year": 2024,
+            "period_end": "2024-09-28",
+            "value_usd": 118254000000,
+            "filed": "2026-11-03",
+            "accession": "0000320193-26-000026"
+          },
+          {
+            "fiscal_year": 2025,
+            "period_end": "2025-09-27",
+            "value_usd": 111482000000,
+            "filed": "2026-11-03",
+            "accession": "0000320193-26-000026"
+          },
+          {
+            "fiscal_year": 2026,
+            "period_end": "2026-09-26",
+            "value_usd": 145097000000,
+            "filed": "2026-11-03",
+            "accession": "0000320193-26-000026"
+          }
+        ]
+      }
+    }
+  },
+  "JPM": {
+    "cik": "0000019617",
+    "entity": "JPMORGAN CHASE & CO",
+    "metrics": {
+      "net_income": {
+        "tag": "NetIncomeLoss",
+        "years": [
+          {
+            "fiscal_year": 2023,
+            "period_end": "2023-12-31",
+            "value_usd": 49552000000,
+            "filed": "2026-02-13",
+            "accession": "0001628280-26-008131"
+          },
+          {
+            "fiscal_year": 2024,
+            "period_end": "2024-12-31",
+            "value_usd": 58471000000,
+            "filed": "2026-02-13",
+            "accession": "0001628280-26-008131"
+          },
+          {
+            "fiscal_year": 2025,
+            "period_end": "2025-12-31",
+            "value_usd": 57048000000,
+            "filed": "2026-02-13",
+            "accession": "0001628280-26-008131"
+          }
+        ]
+      },
+      "operating_cash_flow": {
+        "tag": "NetCashProvidedByUsedInOperatingActivities",
+        "years": [
+          {
+            "fiscal_year": 2023,
+            "period_end": "2023-12-31",
+            "value_usd": 12974000000,
+            "filed": "2026-02-13",
+            "accession": "0001628280-26-008131"
+          },
+          {
+            "fiscal_year": 2024,
+            "period_end": "2024-12-31",
+            "value_usd": -42012000000,
+            "filed": "2026-02-13",
+            "accession": "0001628280-26-008131"
+          },
+          {
+            "fiscal_year": 2025,
+            "period_end": "2025-12-31",
+            "value_usd": -147782000000,
+            "filed": "2026-02-13",
+            "accession": "0001628280-26-008131"
+          }
+        ]
+      }
+    }
+  },
+  "CVX": {
+    "cik": "0000093410",
+    "entity": "Chevron Corp",
+    "metrics": {
+      "net_income": {
+        "tag": "NetIncomeLoss",
+        "years": [
+          {
+            "fiscal_year": 2023,
+            "period_end": "2023-12-31",
+            "value_usd": 21369000000,
+            "filed": "2026-02-24",
+            "accession": "0000093410-26-000078"
+          },
+          {
+            "fiscal_year": 2024,
+            "period_end": "2024-12-31",
+            "value_usd": 17661000000,
+            "filed": "2026-02-24",
+            "accession": "0000093410-26-000078"
+          },
+          {
+            "fiscal_year": 2025,
+            "period_end": "2025-12-31",
+            "value_usd": 12299000000,
+            "filed": "2026-02-24",
+            "accession": "0000093410-26-000078"
+          }
+        ]
+      },
+      "operating_cash_flow": {
+        "tag": "NetCashProvidedByUsedInOperatingActivities",
+        "years": [
+          {
+            "fiscal_year": 2023,
+            "period_end": "2023-12-31",
+            "value_usd": 35609000000,
+            "filed": "2026-02-24",
+            "accession": "0000093410-26-000078"
+          },
+          {
+            "fiscal_year": 2024,
+            "period_end": "2024-12-31",
+            "value_usd": 31492000000,
+            "filed": "2026-02-24",
+            "accession": "0000093410-26-000078"
+          },
+          {
+            "fiscal_year": 2025,
+            "period_end": "2025-12-31",
+            "value_usd": 33939000000,
+            "filed": "2026-02-24",
+            "accession": "0000093410-26-000078"
+          }
+        ]
+      }
+    }
+  },
+  "JNJ": {
+    "cik": "0000200406",
+    "entity": "Johnson & Johnson",
+    "metrics": {
+      "net_income": {
+        "tag": "NetIncomeLoss",
+        "years": [
+          {
+            "fiscal_year": 2023,
+            "period_end": "2023-12-31",
+            "value_usd": 35153000000,
+            "filed": "2026-02-11",
+            "accession": "0000200406-26-000016"
+          },
+          {
+            "fiscal_year": 2024,
+            "period_end": "2024-12-29",
+            "value_usd": 14066000000,
+            "filed": "2026-02-11",
+            "accession": "0000200406-26-000016"
+          },
+          {
+            "fiscal_year": 2025,
+            "period_end": "2025-12-28",
+            "value_usd": 26804000000,
+            "filed": "2026-02-11",
+            "accession": "0000200406-26-000016"
+          }
+        ]
+      },
+      "operating_cash_flow": {
+        "tag": "NetCashProvidedByUsedInOperatingActivities",
+        "years": [
+          {
+            "fiscal_year": 2023,
+            "period_end": "2023-12-31",
+            "value_usd": 22791000000,
+            "filed": "2026-02-11",
+            "accession": "0000200406-26-000016"
+          },
+          {
+            "fiscal_year": 2024,
+            "period_end": "2024-12-29",
+            "value_usd": 24266000000,
+            "filed": "2026-02-11",
+            "accession": "0000200406-26-000016"
+          },
+          {
+            "fiscal_year": 2025,
+            "period_end": "2025-12-28",
+            "value_usd": 24530000000,
+            "filed": "2026-02-11",
+            "accession": "0000200406-26-000016"
+          }
+        ]
+      }
+    }
+  },
+  "WMT": {
+    "cik": "0000104169",
+    "entity": "Walmart Inc.",
+    "metrics": {
+      "net_income": {
+        "tag": "NetIncomeLoss",
+        "years": [
+          {
+            "fiscal_year": 2023,
+            "period_end": "2024-01-31",
+            "value_usd": 15511000000,
+            "filed": "2026-03-13",
+            "accession": "0000104169-26-000055"
+          },
+          {
+            "fiscal_year": 2024,
+            "period_end": "2025-01-31",
+            "value_usd": 19436000000,
+            "filed": "2026-03-13",
+            "accession": "0000104169-26-000055"
+          },
+          {
+            "fiscal_year": 2025,
+            "period_end": "2026-01-31",
+            "value_usd": 21893000000,
+            "filed": "2026-03-13",
+            "accession": "0000104169-26-000055"
+          }
+        ]
+      },
+      "operating_cash_flow": {
+        "tag": "NetCashProvidedByUsedInOperatingActivities",
+        "years": [
+          {
+            "fiscal_year": 2023,
+            "period_end": "2024-01-31",
+            "value_usd": 35726000000,
+            "filed": "2026-03-13",
+            "accession": "0000104169-26-000055"
+          },
+          {
+            "fiscal_year": 2024,
+            "period_end": "2025-01-31",
+            "value_usd": 36443000000,
+            "filed": "2026-03-13",
+            "accession": "0000104169-26-000055"
+          },
+          {
+            "fiscal_year": 2025,
+            "period_end": "2026-01-31",
+            "value_usd": 41565000000,
+            "filed": "2026-03-13",
+            "accession": "0000104169-26-000055"
+          }
+        ]
+      }
+    }
+  }
+}
