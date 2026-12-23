@@ -239,21 +239,21 @@
         "tag": "NetIncomeLoss",
         "years": [
           {
-            "fiscal_year": 2023,
+            "fiscal_year": 2024,
             "period_end": "2024-01-31",
             "value_usd": 15511000000,
             "filed": "2026-03-13",
             "accession": "0000104169-26-000055"
           },
           {
-            "fiscal_year": 2024,
+            "fiscal_year": 2025,
             "period_end": "2025-01-31",
             "value_usd": 19436000000,
             "filed": "2026-03-13",
             "accession": "0000104169-26-000055"
           },
           {
-            "fiscal_year": 2025,
+            "fiscal_year": 2026,
             "period_end": "2026-01-31",
             "value_usd": 21893000000,
             "filed": "2026-03-13",
@@ -265,21 +265,21 @@
         "tag": "NetCashProvidedByUsedInOperatingActivities",
         "years": [
           {
-            "fiscal_year": 2023,
+            "fiscal_year": 2024,
             "period_end": "2024-01-31",
             "value_usd": 35726000000,
             "filed": "2026-03-13",
             "accession": "0000104169-26-000055"
           },
           {
-            "fiscal_year": 2024,
+            "fiscal_year": 2025,
             "period_end": "2025-01-31",
             "value_usd": 36443000000,
             "filed": "2026-03-13",
             "accession": "0000104169-26-000055"
           },
           {
-            "fiscal_year": 2025,
+            "fiscal_year": 2026,
             "period_end": "2026-01-31",
             "value_usd": 41565000000,
             "filed": "2026-03-13",

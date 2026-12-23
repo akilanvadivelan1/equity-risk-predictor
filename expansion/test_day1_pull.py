@@ -7,8 +7,11 @@ sys.path.insert(0, os.path.dirname(__file__))
 import day1_pull_income_cashflow as d1
 
 
-def fact(start, end, val, form="10-K", fp="FY", filed="2025-01-01"):
-    return {"start": start, "end": end, "val": val, "form": form, "fp": fp, "filed": filed, "accn": "x"}
+def fact(start, end, val, form="10-K", fp="FY", filed="2025-01-01", fy=None):
+    f = {"start": start, "end": end, "val": val, "form": form, "fp": fp, "filed": filed, "accn": "x"}
+    if fy:
+        f["fy"] = fy
+    return f
 
 
 SAMPLE = {
@@ -58,6 +61,37 @@ class Day1Tests(unittest.TestCase):
         self.assertEqual(d1.fiscal_year_from_end_date("2025-02-01"), 2024)  # Target style
         self.assertEqual(d1.fiscal_year_from_end_date("2025-01-31"), 2024)  # Walmart style
         self.assertEqual(d1.fiscal_year_from_end_date("2024-12-31"), 2024)
+
+    def test_fiscal_year_label_follows_company_own_name(self):
+        # Each year shows up in its own 10-K (earliest filed) and again as a comparison column later.
+        # The later copy carries the later report's fy, so the earliest copy must win for the label.
+        def company(rows):
+            return {"facts": {"us-gaap": {"NetIncomeLoss": {"units": {"USD": rows}}}}}
+        def labels(c):
+            ys = d1.extract_company(c)["metrics"]["net_income"]["years"]
+            return {y["period_end"]: y["fiscal_year"] for y in ys}
+        wmt = company([
+            fact("2024-02-01", "2025-01-31", 19, filed="2025-03-14", fy=2025),
+            fact("2024-02-01", "2025-01-31", 19, filed="2026-03-13", fy=2026),  # comparison copy
+            fact("2025-02-01", "2026-01-31", 21, filed="2026-03-13", fy=2026),
+        ])
+        # Walmart calls the year ending January 2025 "fiscal 2025"
+        self.assertEqual(labels(wmt), {"2025-01-31": 2025, "2026-01-31": 2026})
+        tgt = company([
+            fact("2024-02-04", "2025-02-01", 4, filed="2025-03-12", fy=2024),
+            fact("2024-02-04", "2025-02-01", 4, filed="2026-03-11", fy=2025),  # comparison copy
+        ])
+        # Target calls the year ending 2025-02-01 "fiscal 2024"
+        self.assertEqual(labels(tgt), {"2025-02-01": 2024})
+
+    def test_label_falls_back_to_date_rule_without_fy(self):
+        c = {"facts": {"us-gaap": {"NetIncomeLoss": {"units": {"USD": [fact("2024-02-04", "2025-02-01", 4)]}}}}}
+        self.assertEqual(d1.extract_company(c)["metrics"]["net_income"]["years"][0]["fiscal_year"], 2024)
+
+    def test_instant_values_need_no_start_date(self):
+        us = {"Assets": {"units": {"USD": [{"end": "2025-01-31", "val": 7, "form": "10-K", "fp": "FY", "filed": "2025-03-14", "fy": 2025}]}}}
+        self.assertEqual(d1.annual_values(us, "Assets"), {})
+        self.assertEqual(d1.annual_values(us, "Assets", instant=True)["2025-01-31"]["val"], 7)
 
     def test_money_format(self):
         self.assertEqual(d1.money(-42_010_000_000), "-42.01B")

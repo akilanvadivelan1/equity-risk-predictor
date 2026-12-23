@@ -74,8 +74,11 @@ def fiscal_year_from_end_date(end):
     We use the period END date, never the filing date, because a 10-K is filed
     weeks after the year closes (sometimes in the next calendar year).
     Retailers end their year in late January or the first days of February (52/53 week years).
-    By the usual convention those years are named after the year they mostly cover,
-    so a year ending 2025-02-01 is "fiscal 2024".
+    This is only the FALLBACK rule, used when the SEC data has no fiscal year label of its own
+    (see annual_values). It names those years after the year they mostly cover,
+    so a year ending 2025-02-01 is "fiscal 2024". That matches Target and Home Depot,
+    but not Walmart or Nvidia, which name the year after the calendar year it ends in.
+    No date rule can get all of them right, which is why we prefer the company's own label.
     """
     d = date.fromisoformat(end)
     if d.month == 1 or (d.month == 2 and d.day <= 7):
@@ -96,53 +99,68 @@ def is_full_year(fact):
     return 350 <= days <= 380
 
 
-def annual_values(us_gaap, concept):
+def annual_values(us_gaap, concept, instant=False):
     """
     Return {period_end_date: fact} for one concept using only annual 10-K numbers.
     - form must be 10-K and fp must be FY (the SEC's tag for a full-year report).
     - the duration check removes cumulative or partial-year numbers.
+      Balance sheet items (like total assets) are a snapshot on one day and have no start date,
+      so for those pass instant=True and the duration check is skipped.
+    - each kept fact gets a "label_fy" key, the fiscal year the COMPANY calls that period.
+      Every 10-K carries an "fy" field naming its own fiscal year, but older years also appear
+      as comparison columns in later 10-Ks, and those copies carry the later report's fy.
+      The earliest filed 10-K that contains a period end is the report about that year,
+      so its fy is the company's own name for the year (Walmart: year ending 2025-01-31 is 2025).
     - the same year shows up again in later 10-Ks (as a comparison column, sometimes restated).
       We group by period end date and keep the fact with the latest 'filed' date,
       which is the company's most recent version of that number.
     """
     entries = us_gaap.get(concept, {}).get("units", {}).get("USD", [])
     best = {}
+    first_seen = {}  # period end -> (filed date, fy) of the earliest 10-K that reports it
     for fact in entries:
         if fact.get("form") != "10-K" or fact.get("fp") != "FY":
             continue
-        if not is_full_year(fact):
+        if not instant and not is_full_year(fact):
             continue
         end = fact["end"]
-        if end not in best or fact.get("filed", "") > best[end].get("filed", ""):
+        filed = fact.get("filed", "")
+        if end not in best or filed > best[end].get("filed", ""):
             best[end] = fact
-    return best
+        if fact.get("fy") and (end not in first_seen or filed < first_seen[end][0]):
+            first_seen[end] = (filed, fact["fy"])
+    return {end: {**fact, "label_fy": first_seen[end][1] if end in first_seen else None}
+            for end, fact in best.items()}
 
 
-def latest_years(us_gaap, concepts, years=YEARS):
+def latest_years(us_gaap, concepts, years=YEARS, instant=False):
     """
     Try each tag name in order and use the first one that has annual data.
     Returns (tag_used, {period_end: fact}) for the newest `years` years.
     If no tag has data, returns (None, {}), so the caller can say the data is missing.
     """
     for concept in concepts:
-        found = annual_values(us_gaap, concept)
+        found = annual_values(us_gaap, concept, instant)
         if found:
             newest = sorted(found)[-years:]
             return concept, {end: found[end] for end in newest}
     return None, {}
 
 
-def extract_company(companyfacts, years=YEARS):
-    """Pull both metrics out of one companyfacts document. No network access here."""
+def extract_company(companyfacts, years=YEARS, concepts=CONCEPTS, instant=False):
+    """
+    Pull metrics out of one companyfacts document. No network access here.
+    Day 2 reuses this with its own `concepts` (and instant=True for balance sheet items).
+    """
     us_gaap = companyfacts.get("facts", {}).get("us-gaap", {})
     result = {"entity": companyfacts.get("entityName"), "metrics": {}}
-    for name, concepts in CONCEPTS.items():
-        tag, found = latest_years(us_gaap, concepts, years)
+    for name, tags in concepts.items():
+        tag, found = latest_years(us_gaap, tags, years, instant)
         result["metrics"][name] = {
             "tag": tag,
             "years": [
                 {
-                    "fiscal_year": fiscal_year_from_end_date(end),
+                    "fiscal_year": fact.get("label_fy") or fiscal_year_from_end_date(end),
                     "period_end": end,
                     "value_usd": fact["val"],  # keeps its sign, a loss stays negative
                     "filed": fact.get("filed"),
