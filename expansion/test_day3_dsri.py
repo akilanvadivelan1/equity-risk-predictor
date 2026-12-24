@@ -182,9 +182,8 @@ class Company(unittest.TestCase):
         self.assertTrue(any("restated sales" in n and "2021-12-31" in n for n in result["notes"]))
 
     def test_financial_company_shows_no_index(self):
-        facts = company({SALES: sales_facts([100, 112, 120, 130]), AR: receivable_facts([10, 14.2, 15, 16]),
-                         "Deposits": receivable_facts([5, 5, 5, 5])})
-        result = d3.analyze_company(facts)
+        facts = company({SALES: sales_facts([100, 112, 120, 130]), AR: receivable_facts([10, 14.2, 15, 16])})
+        result = d3.analyze_company(facts, sic=6021)  # the SEC code for a national bank
         self.assertTrue(result["is_financial"])
         self.assertTrue(all(r["status"] == d3.NM_FINANCIAL and r["dsri"] is None for r in result["rows"]))
 
@@ -209,6 +208,83 @@ class Company(unittest.TestCase):
         sales = [f for f in sales_facts([100, 112, 120, 130]) if not f["end"].startswith("2022")]
         result = d3.analyze_company(company({SALES: sales, AR: receivable_facts([10, 14.2, 15, 16])}))
         self.assertEqual([r["period_end"][:4] for r in result["rows"]], ["2023", "2024"])
+
+
+class SalesSelection(unittest.TestCase):
+    """The sales tag must be total revenue, not a small piece of it (the MetLife problem)."""
+
+    def test_small_piece_is_skipped_for_the_bigger_total(self):
+        # MetLife style: the first ranked tag covers every year but is about 3 percent of the total.
+        facts = company({SALES: sales_facts([2, 2, 2, 2]),
+                         "Revenues": sales_facts([70, 67, 71, 77]),
+                         AR: receivable_facts([10, 14.2, 15, 16])})
+        result = d3.analyze_company(facts)
+        self.assertEqual(result["sales_tags"], ["Revenues"])
+        self.assertEqual([r["sales"] for r in result["rows"]], [70, 67, 71, 77])
+
+    def test_slightly_bigger_total_does_not_replace_the_first_choice(self):
+        # Walmart style: Revenues is 1 percent above net sales. The ranked order is kept so
+        # ordinary companies do not change.
+        facts = company({SALES: sales_facts([100, 110, 120, 130]),
+                         "Revenues": sales_facts([101, 111, 121, 131]),
+                         AR: receivable_facts([10, 11, 12, 13])})
+        self.assertEqual(d3.analyze_company(facts)["sales_tags"], [SALES])
+
+    def test_bigger_tag_that_misses_a_year_is_not_used(self):
+        # Revenues is huge but has only the two newest years, so it cannot give one definition for all years.
+        facts = company({SALES: sales_facts([100, 110, 120, 130]),
+                         "Revenues": sales_facts([900, 900], start_year=2023),
+                         AR: receivable_facts([10, 11, 12, 13])})
+        self.assertEqual(d3.analyze_company(facts)["sales_tags"], [SALES])
+
+    def test_broker_total_revenue_tag_is_a_candidate(self):
+        # Goldman Sachs style: only RevenuesNetOfInterestExpense exists.
+        facts = company({"RevenuesNetOfInterestExpense": sales_facts([40, 42, 45, 50])})
+        self.assertEqual(d3.analyze_company(facts)["sales_tags"], ["RevenuesNetOfInterestExpense"])
+
+
+class ChangeNotes(unittest.TestCase):
+    """Notes about a number that changed between filings must not call every change a restatement."""
+
+    def test_small_change_is_a_restatement(self):
+        # Honeywell style: 36.66B recast to 33.01B is a 10 percent move.
+        note = d3.change_note("sales", "2023-12-31", [("2024-02-16", 36.66e9), ("2026-02-17", 33.01e9)])
+        self.assertTrue(note.startswith("restated sales"))
+        self.assertIn("36.66B", note)
+        self.assertIn("33.01B", note)
+
+    def test_change_under_one_percent_is_not_mentioned(self):
+        self.assertIsNone(d3.change_note("sales", "2023-12-31", [("2024-02-16", 100.0), ("2025-02-16", 100.5)]))
+
+    def test_single_filing_has_no_note(self):
+        self.assertIsNone(d3.change_note("sales", "2023-12-31", [("2024-02-16", 100.0)]))
+
+    def test_exactly_twenty_percent_is_still_a_restatement(self):
+        note = d3.change_note("sales", "2023-12-31", [("2024-02-16", 100.0), ("2025-02-16", 80.0)])
+        self.assertTrue(note.startswith("restated"))
+
+    def test_big_jump_is_not_called_a_restatement(self):
+        # AIG style: 56.44B, then 54.45B, then 30.00B. The last step is a 45 percent drop.
+        history = [("2023-02-17", 56.437e9), ("2024-02-14", 54.45e9), ("2025-02-13", 29.996e9)]
+        note = d3.change_note("sales", "2022-12-31", history)
+        self.assertTrue(note.startswith("large unexplained difference"))
+        self.assertNotIn("restated", note)
+        self.assertIn("56.44B", note)
+        self.assertIn("30.00B", note)
+
+    def test_history_drops_repeated_values(self):
+        sales = sales_facts([100, 112, 120, 130])
+        sales.append(flow("2021-01-01", "2021-12-31", 100, 2022, "2023-03-01"))  # same number filed again
+        sales.append(flow("2021-01-01", "2021-12-31", 90, 2023, "2024-03-01"))
+        us_gaap = company({SALES: sales})["facts"]["us-gaap"]
+        self.assertEqual([v for _, v in d3.value_history(us_gaap, SALES, "2021-12-31", False)], [100, 90])
+
+    def test_big_jump_shows_up_in_the_company_notes(self):
+        sales = sales_facts([100, 112, 120, 130])
+        sales.append(flow("2021-01-01", "2021-12-31", 40, 2023, "2024-03-01"))  # 100 became 40
+        result = d3.analyze_company(company({SALES: sales, AR: receivable_facts([10, 14.2, 15, 16])}))
+        self.assertTrue(any(n.startswith("large unexplained difference") for n in result["notes"]))
+        self.assertFalse(any(n.startswith("restated") for n in result["notes"]))
 
 
 if __name__ == "__main__":

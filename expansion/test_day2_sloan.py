@@ -162,7 +162,8 @@ class WholeCompany(unittest.TestCase):
         self.assertAlmostEqual(row["ratio"], -10 / 500)
 
     def test_bank_is_detected_by_tags_not_by_name(self):
-        deposits = {"Deposits": {"units": {"USD": [snap("2024-12-31", 9, 2024, "2025-02-01")]}}}
+        # Deposits are 3000 of 4400 total assets (68 percent), like a real bank.
+        deposits = {"Deposits": {"units": {"USD": [snap("2024-12-31", 3000, 2024, "2025-02-01")]}}}
         bank = company(
             net_income=[flow("2024-01-01", "2024-12-31", 57, 2024, "2025-02-01")],
             cash_flow=[flow("2024-01-01", "2024-12-31", -148, 2024, "2025-02-01")],
@@ -175,6 +176,83 @@ class WholeCompany(unittest.TestCase):
 
     def test_normal_company_is_not_financial(self):
         self.assertFalse(self.result["is_financial"])
+
+
+def tagged(tag, facts):
+    return {tag: {"units": {"USD": facts}}}
+
+
+def base_company(extra, assets=1000):
+    """A company with one year of profit and cash, plus whatever extra tags the test adds."""
+    return company(
+        net_income=[flow("2024-01-01", "2024-12-31", 100, 2024, "2025-02-01")],
+        cash_flow=[flow("2024-01-01", "2024-12-31", 100, 2024, "2025-02-01")],
+        assets=[snap("2023-12-31", assets, 2023, "2024-02-01"), snap("2024-12-31", assets, 2024, "2025-02-01")],
+        extra=extra,
+    )
+
+
+class FinancialDetection(unittest.TestCase):
+    """A company is financial only when banking, insurance or brokerage is its main business."""
+
+    def test_cisco_style_financing_receivables_is_not_financial(self):
+        # Cisco finances its own equipment sales, so it files a loans and leases receivable tag.
+        # The amount is small next to the whole company, and there are no deposits or premiums.
+        cisco = base_company(tagged("LoansAndLeasesReceivableNetReportedAmount",
+                                    [snap("2024-12-31", 100, 2024, "2025-02-01")]))
+        self.assertFalse(d2.is_financial_company(cisco))
+        self.assertFalse(d2.is_financial_company(cisco, sic=3576))
+        self.assertNotEqual(d2.analyze_company(cisco, sic=3576)["rows"][0]["status"], d2.NM_FINANCIAL)
+
+    def test_even_a_huge_financing_receivable_does_not_make_a_factory_financial(self):
+        # Deere style: the finance arm is large (400 of 1000 assets) but the SIC code says farm machinery.
+        deere = base_company({
+            **tagged("LoansAndLeasesReceivableNetReportedAmount", [snap("2024-12-31", 400, 2024, "2025-02-01")]),
+            **tagged("PremiumsEarnedNet", [flow("2024-01-01", "2024-12-31", 2, 2024, "2025-02-01")]),
+            **tagged("Revenues", [flow("2024-01-01", "2024-12-31", 500, 2024, "2025-02-01")]),
+        })
+        self.assertFalse(d2.is_financial_company(deere, sic=3523))
+
+    def test_sic_code_marks_banks_brokers_and_insurers(self):
+        plain = base_company({})
+        for sic in (6021, 6211, 6311, 6331):
+            self.assertTrue(d2.is_financial_company(plain, sic=sic), sic)
+
+    def test_sic_codes_outside_the_range_are_not_financial(self):
+        plain = base_company({})
+        for sic in (3711, 5999, 6500, 6798, 7372):  # 6798 is a real estate trust, not a bank
+            self.assertFalse(d2.is_financial_company(plain, sic=sic), sic)
+
+    def test_missing_sic_falls_back_to_deposits_share(self):
+        bank = base_company(tagged("Deposits", [snap("2024-12-31", 600, 2024, "2025-02-01")]))
+        self.assertTrue(d2.is_financial_company(bank))
+        self.assertIn("deposits", d2.financial_reason(bank))
+
+    def test_small_deposits_do_not_count(self):
+        # A retailer with a small bank subsidiary: deposits are 5 percent of assets.
+        store = base_company(tagged("Deposits", [snap("2024-12-31", 50, 2024, "2025-02-01")]))
+        self.assertFalse(d2.is_financial_company(store))
+
+    def test_missing_sic_falls_back_to_premiums_share(self):
+        insurer = base_company({
+            **tagged("PremiumsEarnedNet", [flow("2024-01-01", "2024-12-31", 600, 2024, "2025-02-01")]),
+            **tagged("Revenues", [flow("2024-01-01", "2024-12-31", 900, 2024, "2025-02-01")]),
+        })
+        self.assertTrue(d2.is_financial_company(insurer))
+        self.assertIn("premiums", d2.financial_reason(insurer))
+
+    def test_small_insurance_line_does_not_count(self):
+        # A manufacturer with a tiny insurance business: premiums are 1 percent of revenue.
+        maker = base_company({
+            **tagged("PremiumsEarnedNet", [flow("2024-01-01", "2024-12-31", 10, 2024, "2025-02-01")]),
+            **tagged("Revenues", [flow("2024-01-01", "2024-12-31", 1000, 2024, "2025-02-01")]),
+        })
+        self.assertFalse(d2.is_financial_company(maker))
+
+    def test_stale_bank_tag_is_ignored(self):
+        # Deposits last reported 8 years ago means the company is no longer a bank.
+        old_bank = base_company(tagged("Deposits", [snap("2016-12-31", 900, 2016, "2017-02-01")]))
+        self.assertFalse(d2.is_financial_company(old_bank))
 
 
 if __name__ == "__main__":

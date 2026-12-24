@@ -85,18 +85,44 @@ Averaging needs last year's assets. So the script pulls 4 year-ends of `Assets` 
 
 For these companies the status is `n/m (financial)` and the Sloan ratio column shows `n/m`. Reason: a bank's loans and deposits run through operating cash flow. In the Day 1 output, JPMorgan had operating cash flow of about -$148B against $57B of net income in FY2025. A naive 80 percent rule would flag every bank every year, and the flag would say nothing about profit quality.
 
-How a company is recognized: by tags, not by name. If the company has annual data under any of `Deposits`, `InterestAndDividendIncomeOperating`, `LoansAndLeasesReceivableNetReportedAmount`, `PremiumsEarnedNet` or `PolicyholderBenefitsAndClaimsIncurredNet`, it is treated as financial. The list is `FINANCIAL_TAGS` in the script. I chose tags over a ticker list because a ticker list goes stale and misses banks nobody thought of. The trade-off: a non-bank that reports one of these tags (for example a retailer with a bank subsidiary) would be marked `n/m`. That error hides a check, it does not create a false alarm. The underlying numbers are still printed, so you can read them.
+#### How a company is recognized as financial
+
+A company is treated as financial only when banking, insurance or brokerage is its **main business**. Having a finance arm, or reporting a loan or lease receivable, is not enough. Two general tests are used, and either one is enough. There is no list of tickers.
+
+1. **SIC code.** The SEC gives every company an industry number (SIC), found in `https://data.sec.gov/submissions/CIK##########.json`. Codes 6000 to 6499 are banks, credit companies, brokers, exchanges and insurers (including insurance agents). This is the first test because it describes what the company mainly does. It is one extra download per ticker. Real estate trusts (6500 to 6799) are not included, their cash flow is ordinary.
+2. **Size test, used when the SIC code is missing or unhelpful.** A bank is mostly deposits and an insurer is mostly premiums, so the script asks how big those are. The company is financial if deposits are at least 25 percent of total assets (real banks are about 30 to 75 percent) or insurance premiums are at least 25 percent of total revenue. A tag only counts if it has a value within 400 days of the company's latest balance sheet, so a tag dropped years ago is ignored.
+
+Why this combination. The old rule said "any bank type tag means financial", so one stray tag was enough. Cisco files `LoansAndLeasesReceivableNetReportedAmount` for the financing of its own equipment, and Deere files a small insurance tag, so both were hidden as `n/m`. SIC is a single judgment about the whole company, and it was made for exactly this question. The size test needs several numbers to be large at once, so a single leftover tag cannot trigger it. Using both means a company with an odd SIC code or a failed SIC download is still caught. If the SIC download fails, the script quietly uses the size test alone.
+
+Each financial company prints the reason, for example `JPM is treated as financial because SIC code 6021`.
+
+Known gap: asset managers and insurance agents are in the SIC range (62xx and 64xx) even though their cash flow is fairly ordinary. They show `n/m`. That hides a check, it never creates a false alarm.
+
+#### Mixed companies: Deere, GM, Ford, Caterpillar, Cisco
+
+These are industrial companies with a captive finance arm (a lending company that finances the customers who buy their products). They are treated as **not financial**, so they get a real Sloan ratio, a real cash flag and a real DSRI. What that means for the numbers:
+
+- Net income, operating cash flow and total assets are the consolidated totals. They **include** the finance arm. The finance arm's loans make total assets much bigger (GM and Ford show assets above 250B on sales of 150B to 190B), so the Sloan ratio is spread over a larger base and looks closer to zero than it would for the factory alone.
+- Operating cash flow includes the finance arm's cash from interest and fees. Loans made to customers are usually in investing cash flow, so they mostly do not distort it, but the cash/profit ratio can still look odd. GM's cash is about 10 times its profit in FY2025. Profit was low that year, and the finance arm is part of the consolidated cash number, so read that ratio with care.
+- Day 3 sales is whatever total revenue tag the company files, which usually includes finance income (Deere's `Revenues`, GM's net sales tag). Day 3 receivables are trade receivables only. Financing receivables are a separate line and are **not** included. So DSRI says how fast the factory's own customers pay, and says nothing about the loan book.
+- A weakening loan book at Deere, GM, Ford or Caterpillar will not show up in these numbers.
+
+Not decided by the script: a company like Deere could be argued either way. Industrial sales are still most of its revenue, so it is treated as industrial and the limits above are stated here instead.
+
+### Known gap (from Day 1)
+
+Caterpillar and Ford show `n/a (missing data)` rows in Day 2 for some years. The Day 1 code takes the first net income tag that has any annual data, and Caterpillar's `NetIncomeLoss` stops in 2010 while Ford's has gaps, so the newer years are missing. This is not caused by the financial test and is not fixed here.
 
 ### Reading the output
 
 - `FLAG`: cash below 80 percent of profit. A reason to read the filing, not proof of a problem. One-time gains (like a spin-off gain in net income) can cause it.
 - `ok`: cash is at least 80 percent of profit.
-- `n/m (loss)` and `n/m (financial)`: the test does not apply, see above.
+- `n/m (loss)` and `n/m (financial)`: the test does not apply, see above. The table prints why each financial company was recognized.
 - Missing data shows `n/a`, never a zero.
 
 ## Day 3: Days Sales in Receivables Index (DSRI)
 
-`day3_beneish_dsri.py` reuses the Day 1 download and cleaning code and the Day 2 financial-company check. It prints one row per ticker and fiscal year with sales, receivables, days sales in receivables, the DSRI and a status. It also prints which XBRL tag was used for each ticker.
+`day3_beneish_dsri.py` reuses the Day 1 download and cleaning code and the Day 2 financial-company check (SIC code plus size test). It prints one row per ticker and fiscal year with sales, receivables, days sales in receivables, the DSRI and a status. It also prints which XBRL tag was used for each ticker.
 
 ### Run it
 
@@ -131,11 +157,15 @@ Beneish's own average DSRI for manipulators and for other companies is not inclu
 
 ### Tag fallback lists
 
-`SALES_CONCEPTS`, best first: `RevenueFromContractWithCustomerExcludingAssessedTax`, `RevenueFromContractWithCustomerIncludingAssessedTax`, `Revenues`, `SalesRevenueNet`. `SalesRevenueGoodsNet` is left out because it counts goods only.
+`SALES_CONCEPTS`, best first: `RevenueFromContractWithCustomerExcludingAssessedTax`, `RevenueFromContractWithCustomerIncludingAssessedTax`, `Revenues`, `SalesRevenueNet`, `RevenuesNetOfInterestExpense` (total revenue for some banks and brokers, Goldman Sachs files only this). `SalesRevenueGoodsNet` is left out because it counts goods only.
 
 `RECEIVABLE_CONCEPTS`, best first: `AccountsReceivableNetCurrent`, `AccountsReceivableNetCurrentAndNoncurrent`, `ReceivablesNetCurrent`, `AccountsNotesAndLoansReceivableNetCurrent`, `AccountsAndNotesReceivableNet`, `AccountsReceivableNet`, `AccountsAndOtherReceivablesNetCurrent`, `PremiumsAndOtherReceivablesNet`.
 
 Rule: use the first tag that has a value for every year shown, so all years share one definition. Example: Pfizer filed `RevenueFromContractWithCustomerExcludingAssessedTax` through 2023 only, and that tag is smaller than total revenue (73.6B against 81.3B for 2021). Pfizer's newest four years are covered by `Revenues`, so that tag is used for all four. If no single tag covers every year, each year takes the first tag that has it and the output says "tag changed between years". Real data does not always make this safe, see the quirks below.
+
+**Sub-line rule (total revenue, not a piece of it).** A tag can cover every year and still be only one line of the income statement. MetLife files `RevenueFromContractWithCustomerExcludingAssessedTax` (about 2.2B to 2.4B, its fee and service contract line) next to `Revenues` (70.99B for 2024, the true total). After the first tag that covers every year is picked, the script compares it with every other tag that also covers every year, using the newest year. If the first tag is under half of the biggest one, it is a piece, and the biggest one is used.
+
+Why not simply "the biggest tag wins". Walmart, Chevron and GM file two total-looking tags a few percent apart (Walmart's `Revenues` includes membership income and is 1 percent larger). A biggest-wins rule would quietly change those companies. The half rule only fires for a real sub-line item. Tags that miss a year cannot win, because every year must share one definition. Insurers do not file a total revenue tag with a different name, they file `Revenues`, so no insurer specific tag was needed.
 
 The year ends come from walking back one year at a time from the newest sales period end (350 to 380 days per step). Old leftover tags (Caterpillar's `SalesRevenueNet` stops in 2017) cannot add years.
 
@@ -148,14 +178,18 @@ Each DSRI needs this year and last year, so 4 year-ends give 3 DSRI values. The 
 - `ok`: DSRI at or below 1.15.
 - `PROVISIONAL >1.15`: see above.
 - `(low receivables, noisy)` is added when receivables are under 15 days of sales. The 15 day cutoff is my own rule of thumb, not from the paper. A cash or card seller (Costco is about 4 days) can move its DSRI by 10 percent with a small dollar change. The marker is still shown so nothing is hidden.
-- `n/m (financial)`: same tag-based test as Day 2. Banks and insurers do not have receivables in the usual sense, so the DSRI column shows `n/m`. The sales and receivables columns still print so you can see what was found.
+- `n/m (financial)`: same SIC code plus size test as Day 2. Banks and insurers do not have receivables in the usual sense, so the DSRI column shows `n/m`. The sales and receivables columns still print so you can see what was found.
 - `n/a (no receivables)`, `n/a (no sales)`, `n/a (prior year unusable)`: the data is missing, zero or negative. The script never prints a zero or divides by zero.
 
 ### Known quirks
 
-- Restatements. The latest filed number for each year is used (same as Day 1 and Day 2). When that differs from the first filed number by more than 1 percent, a `restated` note is printed. For example AIG's 2022 revenue went from 56.4B to 30.0B and Honeywell's 2023 sales from 36.7B to 33.0B (spin-off and accounting changes). Sales and receivables for the oldest years can come from different filings, so around a restatement the oldest DSRI can mix two bases.
+- Notes about numbers that changed between filings. The latest filed number for each year is used (same as Day 1 and Day 2). When it differs from the first filed number by more than 1 percent, a note lists every value filed, with its filing date, for example `values by filing: 56.44B (filed 2023-02-17), then 54.45B (filed 2024-02-14), then 30.00B (filed 2025-02-13)`. The note starts with one of two labels:
+  - `restated`: no single step between filings is bigger than 20 percent. That is plausibly the same thing measured again (a correction, a new accounting rule, a small sale of a business). Example: Honeywell's 2023 sales, 36.66B then 33.01B (a 10 percent move, recast after a business moved to discontinued operations).
+  - `large unexplained difference`: some step is bigger than 20 percent. The script does not call this a restatement. It could be a different line item filed under the same tag, a different presentation, or a recast after a big business was removed. The script cannot tell which, so open the filings. The 20 percent limit is my own rule of thumb (`SAME_THING_LIMIT`), not from a paper.
+  - Example, AIG 2022 revenue goes 56.44B, 54.45B, 30.00B. I opened the FY2024 10-K (filed 2025-02-13). It says Corebridge, the life and retirement business AIG deconsolidated, is shown as discontinued operations for all periods. So the 30.00B is a recast with that business removed, not a correction. The old 56.44B and the new 30.00B describe different perimeters of the company. Sales and receivables for the oldest years can come from different filings, so around a big jump the oldest DSRI can mix two bases. For a financial company the DSRI is not shown anyway.
 - Fiscal year labels. Kroger's filings carry inconsistent `fy` values in the SEC data (two different years are labeled 2025). When labels do not go up by exactly one per year, the whole company is labeled by the date rule from Day 1 and a note says so.
-- Financial detection is shared with Day 2 and is a tag test. Cisco and Deere report a `LoansAndLeasesReceivableNetReportedAmount` fact (customer financing) so they show `n/m (financial)` although they are mostly ordinary businesses. Their days sales figures still print.
-- MetLife files `RevenueFromContractWithCustomerExcludingAssessedTax` (2.4B, a small piece of its revenue) and a small `AccountsReceivableNet`. Because the rule picks the first tag that covers every year, the printed sales and receivables are not MetLife's total revenue or premiums receivable. It shows `n/m (financial)` anyway.
+- Financial detection is shared with Day 2 (SIC code plus size test). Cisco and Deere are no longer `n/m`. Cisco's financing receivables are small next to its business, and Deere's SIC code is farm machinery. See "Mixed companies" in the Day 2 section for what the numbers include.
+- MetLife files `RevenueFromContractWithCustomerExcludingAssessedTax` (2.2B to 2.4B, a small piece) and `Revenues` (the total). The sub-line rule now picks `Revenues`, so MetLife's sales are 70.99B for 2024, which matches the "Total revenues" line of its 2024 10-K. Its receivables tag (`AccountsReceivableNet`, about 0.24B) is still a small line, not premiums receivable. It shows `n/m (financial)` anyway, so only the sales and receivables columns are printed, not a DSRI.
+- AIG's sales were already total revenue (`Revenues`, 26.77B for 2025). Only its notes were misleading, see above.
 - Lockheed Martin's `ReceivablesNetCurrent` is small because most of what the government owes sits in "contract assets", a separate line. DSRI on receivables alone understates that exposure.
-- Deere's sales tag is `Revenues`, which includes finance income, and its trade receivables exclude financing receivables.
+- Deere's sales tag is `Revenues`, which includes finance income, and its trade receivables exclude financing receivables. The same is true for GM and Ford, see the Day 2 section.

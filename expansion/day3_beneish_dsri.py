@@ -95,6 +95,7 @@ SALES_CONCEPTS = [
     "RevenueFromContractWithCustomerIncludingAssessedTax",
     "Revenues",
     "SalesRevenueNet",
+    "RevenuesNetOfInterestExpense",  # total revenue for some banks and brokers (Goldman Sachs files only this)
 ]
 
 # Receivables tags, best first. "Trade" receivables (money owed for goods and services sold) come first.
@@ -109,6 +110,14 @@ RECEIVABLE_CONCEPTS = [
     "PremiumsAndOtherReceivablesNet",
 ]
 
+# SUB-LINE RULE for sales. A tag can cover every year and still be only a small piece of revenue.
+# MetLife files RevenueFromContractWithCustomerExcludingAssessedTax (about 2.4B, one fee line) next to
+# Revenues (about 77B, the true total). If another tag that also covers every year is more than
+# 1 / SUB_LINE_SHARE times bigger (here 2 times), the smaller tag is a piece, so we use the bigger one.
+# A plain "biggest tag wins" rule is NOT used, because it would quietly switch ordinary companies
+# (Walmart, Chevron, GM) from net sales to a slightly larger total that includes other income.
+SUB_LINE_SHARE = 0.5
+
 # Status labels used in the output.
 OK = "ok"
 PROVISIONAL = "PROVISIONAL >1.15"
@@ -120,8 +129,13 @@ NA_BAD_PRIOR = "n/a (prior year unusable)"
 LOW_NOTE = " (low receivables, noisy)"
 
 # If the latest 10-K shows a number that differs from the first one filed by more than this share,
-# the company restated it, and we mention it.
+# we mention it (see change_note).
 RESTATEMENT_TOLERANCE = 0.01
+
+# A change up to this size is plausibly the same thing restated (an accounting fix, a small sale of a
+# business, a new accounting rule). A bigger jump is more likely a different line item, a different
+# presentation, or a business moved to discontinued operations, so we do NOT call it a restatement.
+SAME_THING_LIMIT = 0.20
 
 
 def days_sales_in_receivables(receivables, sales):
@@ -191,10 +205,12 @@ def year_end_chain(all_ends, count=YEAR_ENDS_NEEDED):
     return sorted(chain)
 
 
-def build_series(us_gaap, concepts, ends, instant):
+def build_series(us_gaap, concepts, ends, instant, skip_sub_lines=False):
     """
     Get one value per period end in `ends` (a list of dates), trying the tags in order.
     1. If one tag covers every end, use it. All years then share one definition.
+       With skip_sub_lines=True (used for sales) a covering tag is dropped if it is under
+       SUB_LINE_SHARE of another covering tag in the newest year, because then it is only a piece of revenue.
     2. Otherwise take each end from the first tag that has it, and report "switched".
     Returns (series, tags_used, switched) where series is {end: fact}. Ends with no data are left out.
     """
@@ -203,9 +219,15 @@ def build_series(us_gaap, concepts, ends, instant):
         by_end = d1.annual_values(us_gaap, concept, instant)
         if by_end:
             found[concept] = by_end
-    for concept, by_end in found.items():
-        if all(end in by_end for end in ends):
-            return {end: {**by_end[end], "concept": concept} for end in ends}, [concept], False
+    covering = [c for c, by_end in found.items() if all(end in by_end for end in ends)]
+    if covering:
+        chosen = covering[0]
+        if skip_sub_lines:
+            newest = ends[-1]
+            biggest = max(covering, key=lambda c: found[c][newest]["val"])
+            if found[chosen][newest]["val"] < SUB_LINE_SHARE * found[biggest][newest]["val"]:
+                chosen = biggest
+        return {end: {**found[chosen][end], "concept": chosen} for end in ends}, [chosen], False
     series, used = {}, []
     for end in ends:
         for concept, by_end in found.items():
@@ -217,40 +239,68 @@ def build_series(us_gaap, concepts, ends, instant):
     return series, used, len(used) > 1
 
 
-def restatement(us_gaap, concept, end, instant):
+def value_history(us_gaap, concept, end, instant):
     """
-    Look for a restatement: the same period end reported with a different number in a later 10-K.
-    Returns (first_value, latest_value) if they differ by more than RESTATEMENT_TOLERANCE, else None.
+    Every number the company has filed in a 10-K for this tag and period end, oldest filing first.
+    Returns a list of (filed date, value) with repeats of the same value removed.
     """
     entries = us_gaap.get(concept, {}).get("units", {}).get("USD", [])
     same = [f for f in entries if f.get("end") == end and f.get("form") == "10-K" and f.get("fp") == "FY"
             and (instant or d1.is_full_year(f))]
-    if len(same) < 2:
+    history = []
+    for fact in sorted(same, key=lambda f: f.get("filed", "")):
+        if not history or fact["val"] != history[-1][1]:
+            history.append((fact.get("filed", ""), fact["val"]))
+    return history
+
+
+def change_note(label, end, history):
+    """
+    Explain a change in one number between filings, or return None if there is nothing to say.
+    Same period end, same tag, but a different number in a later 10-K. Two very different causes look alike:
+      - A restatement or small recast: the number moves a little (up to SAME_THING_LIMIT, 20 percent in
+        every step). It is plausibly the same thing measured again, so we call it "restated".
+      - A big jump (more than 20 percent in some step) is probably NOT a correction. It is more likely a
+        different line item, a different presentation, or a business moved to discontinued operations
+        (a recast). We label it "large unexplained difference" and do not call it a restatement.
+    The filing dates and values are listed so you can open the filings and see which case it is.
+    """
+    if len(history) < 2:
         return None
-    first = min(same, key=lambda f: f.get("filed", ""))["val"]
-    latest = max(same, key=lambda f: f.get("filed", ""))["val"]
-    if first and abs(latest - first) / abs(first) > RESTATEMENT_TOLERANCE:
-        return first, latest
-    return None
+    first, latest = history[0][1], history[-1][1]
+    if not first or abs(latest - first) / abs(first) <= RESTATEMENT_TOLERANCE:
+        return None
+    steps = [abs(b[1] - a[1]) / abs(a[1]) if a[1] else 1.0 for a, b in zip(history, history[1:])]
+    path = "values by filing: " + ", then ".join(f"{d1.money(v)} (filed {filed})" for filed, v in history)
+    if max(steps) <= SAME_THING_LIMIT:
+        return f"restated {label} for year ending {end}, {path}. The latest is used."
+    return (f"large unexplained difference in {label} for year ending {end}, {path}. "
+            f"This is a jump of more than {SAME_THING_LIMIT * 100:.0f}% in one step, so it may be a different "
+            f"line item, a different presentation or a business recast as discontinued, not a plain "
+            f"restatement. The latest is used, and the DSRI near this year may compare different bases.")
 
 
-def analyze_company(companyfacts):
+def analyze_company(companyfacts, sic=None):
     """
     Build the DSRI rows for one company. No network access here.
     Returns a dict with the entity name, rows (oldest first), the tags used, and plain-English notes.
     """
     us_gaap = companyfacts.get("facts", {}).get("us-gaap", {})
-    financial = d2.is_financial_company(companyfacts)
+    reason = d2.financial_reason(companyfacts, sic)
+    financial = reason is not None
 
     # Find the year ends from the sales data, then look up sales and receivables for exactly those dates.
     sales_ends = set()
     for concept in SALES_CONCEPTS:
         sales_ends |= set(d1.annual_values(us_gaap, concept))
     ends = year_end_chain(sorted(sales_ends))
-    sales, sales_tags, sales_switched = build_series(us_gaap, SALES_CONCEPTS, ends, instant=False)
+    sales, sales_tags, sales_switched = build_series(us_gaap, SALES_CONCEPTS, ends, instant=False,
+                                                     skip_sub_lines=True)
     recs, rec_tags, rec_switched = build_series(us_gaap, RECEIVABLE_CONCEPTS, ends, instant=True)
 
     notes = []
+    if reason:
+        notes.append(f"treated as financial because {reason}, so the DSRI is not shown")
     if not ends:
         notes.append("no annual sales found under any known tag")
     elif len(ends) < YEAR_ENDS_NEEDED:
@@ -298,19 +348,18 @@ def analyze_company(companyfacts):
             row["status"] = dsri_status(row["dsri"], days) or NA_BAD_PRIOR
         rows.append(row)
 
-    # Restatement check on the numbers we actually used.
+    # Check whether the numbers we actually used changed between filings.
     for end in ends:
         for label, fact, concepts_instant in (("sales", sales.get(end), False),
                                               ("receivables", recs.get(end), True)):
             if not fact:
                 continue
             tag = fact["concept"]
-            changed = restatement(us_gaap, tag, end, concepts_instant)
-            if changed:
-                notes.append(f"restated {label} for year ending {end}: first filed {d1.money(changed[0])}, "
-                             f"latest filing {d1.money(changed[1])} (the latest is used)")
-    return {"entity": companyfacts.get("entityName"), "is_financial": financial, "rows": rows,
-            "sales_tags": sales_tags, "receivable_tags": rec_tags, "notes": notes}
+            note = change_note(label, end, value_history(us_gaap, tag, end, concepts_instant))
+            if note:
+                notes.append(note)
+    return {"entity": companyfacts.get("entityName"), "is_financial": financial, "financial_reason": reason,
+            "rows": rows, "sales_tags": sales_tags, "receivable_tags": rec_tags, "notes": notes}
 
 
 def fmt_dsri(row):
@@ -371,7 +420,8 @@ def main():
         time.sleep(d1.PAUSE_SECONDS)  # be polite to the SEC servers
         try:
             facts = d1.fetch_json(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json")
-            results[ticker] = analyze_company(facts)
+            time.sleep(d1.PAUSE_SECONDS)
+            results[ticker] = analyze_company(facts, sic=d2.fetch_sic(cik))
         except Exception as e:
             results[ticker] = {"error": f"download failed ({e})"}
 

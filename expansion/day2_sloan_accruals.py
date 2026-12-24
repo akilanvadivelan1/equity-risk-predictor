@@ -44,16 +44,29 @@ ASSET_CONCEPTS = {"total_assets": ["Assets"]}
 # Their cash flow statement does not mean what it means for a store or a factory.
 # A bank's loans and deposits run through operating cash flow, so the cash number swings by
 # hundreds of billions for reasons that have nothing to do with how good the profit is.
-# We do not keep a list of company names. Instead we look for accounting tags that only
-# financial companies report. If the company has annual data for any of them, it is treated
-# as financial. This also catches banks we never thought about.
-FINANCIAL_TAGS = [
-    "Deposits",                                  # money customers keep at a bank
-    "InterestAndDividendIncomeOperating",        # interest earned, a bank's main revenue
-    "LoansAndLeasesReceivableNetReportedAmount", # loans the bank has made
-    "PremiumsEarnedNet",                         # insurance premiums
-    "PolicyholderBenefitsAndClaimsIncurredNet",  # insurance claims
-]
+#
+# The rule is "banking, insurance or brokerage is the MAIN business". Having a finance arm is not enough.
+# Cisco rents and finances its own equipment, and Deere, GM, Ford and Caterpillar have captive finance
+# companies that lend to their own customers. Those are factories first, so they are NOT financial here.
+# We do not keep a list of company names. Two general tests are used, and either one is enough:
+#   1. The SIC code (the SEC's industry number for the company). 6000 to 6499 means banks, credit
+#      companies, brokers, exchanges and insurers. It describes the main business, so it is the first test.
+#   2. A size test on the numbers, used when the SIC code is missing or odd. A bank is mostly deposits
+#      and an insurer is mostly premiums, so we ask how BIG those are compared with the whole company.
+#      A single tag existing is not enough, because a leasing business also files loan style tags.
+FINANCIAL_SIC_FIRST = 6000
+FINANCIAL_SIC_LAST = 6499
+
+DEPOSITS_TAG = "Deposits"                    # money customers keep at a bank
+PREMIUMS_TAG = "PremiumsEarnedNet"           # insurance premiums earned
+REVENUE_TAGS = ["Revenues", "RevenuesNetOfInterestExpense"]  # total revenue, used as the yardstick
+
+# Share of total assets that must be deposits (real banks are about 30 to 75 percent).
+DEPOSITS_SHARE_OF_ASSETS = 0.25
+# Share of total revenue that must be insurance premiums (Deere's tiny insurance line is under 1 percent).
+PREMIUMS_SHARE_OF_REVENUE = 0.25
+# A tag only counts if it has a value for a recent year. Some tags were dropped years ago.
+RECENT_DAYS = 400
 
 # Status labels used in the output.
 FLAG = "FLAG"
@@ -69,13 +82,65 @@ STATUS_NOTES = {
 }
 
 
-def is_financial_company(companyfacts):
-    """True if the company reports any annual data under a tag only financial companies use."""
+def latest_value(us_gaap, tag, newest_end, instant):
+    """
+    The newest annual value for a tag, but only if it is recent (within RECENT_DAYS of `newest_end`,
+    the company's latest balance sheet date). Returns None for a missing or stale tag.
+    """
+    found = d1.annual_values(us_gaap, tag, instant)
+    if not found or not newest_end:
+        return None
+    end = max(found)
+    if (date.fromisoformat(newest_end) - date.fromisoformat(end)).days > RECENT_DAYS:
+        return None
+    return found[end]["val"]
+
+
+def financial_reason(companyfacts, sic=None):
+    """
+    Say WHY a company counts as financial, or return None if it does not.
+    `sic` is the SEC industry code as a number (or None if we could not get it).
+    Test 1 is the SIC code. Test 2 is the size of deposits and premiums (see the notes above).
+    """
+    if sic is not None and FINANCIAL_SIC_FIRST <= sic <= FINANCIAL_SIC_LAST:
+        return f"SIC code {sic} (bank, broker or insurer)"
+
     us_gaap = companyfacts.get("facts", {}).get("us-gaap", {})
-    for tag in FINANCIAL_TAGS:
-        if d1.annual_values(us_gaap, tag, instant=True) or d1.annual_values(us_gaap, tag):
-            return True
-    return False
+    assets_found = d1.annual_values(us_gaap, "Assets", instant=True)
+    if not assets_found:
+        return None
+    newest_end = max(assets_found)
+    assets = assets_found[newest_end]["val"]
+
+    deposits = latest_value(us_gaap, DEPOSITS_TAG, newest_end, instant=True)
+    if deposits and assets > 0 and deposits / assets >= DEPOSITS_SHARE_OF_ASSETS:
+        return f"deposits are {deposits / assets * 100:.0f}% of total assets"
+
+    premiums = latest_value(us_gaap, PREMIUMS_TAG, newest_end, instant=False)
+    for tag in REVENUE_TAGS:
+        revenue = latest_value(us_gaap, tag, newest_end, instant=False)
+        if revenue and revenue > 0:
+            if premiums and premiums / revenue >= PREMIUMS_SHARE_OF_REVENUE:
+                return f"insurance premiums are {premiums / revenue * 100:.0f}% of revenue"
+            break
+    return None
+
+
+def is_financial_company(companyfacts, sic=None):
+    """True if banking, insurance or brokerage is the company's main business."""
+    return financial_reason(companyfacts, sic) is not None
+
+
+def fetch_sic(cik):
+    """
+    Ask the SEC for the company's SIC code (its industry number). Returns an int, or None if the
+    download fails or the code is missing. A failure is not fatal, the size test still runs.
+    """
+    try:
+        data = d1.fetch_json(f"https://data.sec.gov/submissions/CIK{cik}.json")
+        return int(data.get("sic"))
+    except Exception:
+        return None
 
 
 def sloan_accrual_ratio(net_income, operating_cash_flow, assets_end, assets_start):
@@ -112,7 +177,7 @@ def cash_below_profit_flag(net_income, operating_cash_flow, is_financial=False):
     We test operating_cash_flow < 0.80 * net_income, which avoids dividing by net income.
 
     Two cases where the rule is not meaningful (n/m), and why:
-    1. Financial company. See FINANCIAL_TAGS above. Checked first.
+    1. Financial company. See the financial company notes above. Checked first.
     2. Net income of zero or less. "Cash is 80 percent of a loss" makes no sense. With a loss of
        -100 and cash flow of -90, the test -90 < -80 would call it a flag, while the company
        actually burned LESS cash than it lost. A loss is a different warning sign, and
@@ -142,7 +207,7 @@ def prior_year_end(end, assets_by_end):
     return None
 
 
-def analyze_company(companyfacts, years=YEARS):
+def analyze_company(companyfacts, years=YEARS, sic=None):
     """
     Build one row per fiscal year for a company. No network access here.
     Uses the Day 1 extraction for net income and operating cash flow, plus one more year
@@ -150,7 +215,8 @@ def analyze_company(companyfacts, years=YEARS):
     """
     base = d1.extract_company(companyfacts, years)
     assets = d1.extract_company(companyfacts, years + 1, ASSET_CONCEPTS, instant=True)
-    financial = is_financial_company(companyfacts)
+    reason = financial_reason(companyfacts, sic)
+    financial = reason is not None
 
     ni = {y["period_end"]: y for y in base["metrics"]["net_income"]["years"]}
     cf = {y["period_end"]: y for y in base["metrics"]["operating_cash_flow"]["years"]}
@@ -174,7 +240,8 @@ def analyze_company(companyfacts, years=YEARS):
             "cash_to_profit": ocf / net_income if None not in (net_income, ocf) and net_income > 0 else None,
             "status": cash_below_profit_flag(net_income, ocf, financial),
         })
-    return {"entity": base["entity"], "is_financial": financial, "rows": rows}
+    return {"entity": base["entity"], "is_financial": financial,
+            "financial_reason": reason, "rows": rows}
 
 
 def pct(value):
@@ -207,6 +274,9 @@ def print_table(results):
     print("Sloan ratio = (net income - operating cash flow) / average of start and end total assets.")
     for status in sorted(notes):
         print(f"{status}: {STATUS_NOTES[status]}")
+    for ticker, info in results.items():
+        if info.get("financial_reason"):
+            print(f"  {ticker} is treated as financial because {info['financial_reason']}.")
 
 
 def main():
@@ -230,7 +300,8 @@ def main():
         time.sleep(d1.PAUSE_SECONDS)  # be polite to the SEC servers
         try:
             facts = d1.fetch_json(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json")
-            results[ticker] = analyze_company(facts)
+            time.sleep(d1.PAUSE_SECONDS)
+            results[ticker] = analyze_company(facts, sic=fetch_sic(cik))
         except Exception as e:
             results[ticker] = {"error": f"download failed ({e})"}
 
