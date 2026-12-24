@@ -93,3 +93,69 @@ How a company is recognized: by tags, not by name. If the company has annual dat
 - `ok`: cash is at least 80 percent of profit.
 - `n/m (loss)` and `n/m (financial)`: the test does not apply, see above.
 - Missing data shows `n/a`, never a zero.
+
+## Day 3: Days Sales in Receivables Index (DSRI)
+
+`day3_beneish_dsri.py` reuses the Day 1 download and cleaning code and the Day 2 financial-company check. It prints one row per ticker and fiscal year with sales, receivables, days sales in receivables, the DSRI and a status. It also prints which XBRL tag was used for each ticker.
+
+### Run it
+
+```
+python expansion/day3_beneish_dsri.py              # the 20 default tickers (takes about 30 seconds)
+python expansion/day3_beneish_dsri.py NVDA MSFT    # your own tickers
+python expansion/test_day3_dsri.py                 # offline tests
+```
+
+### The idea
+
+Receivables are money customers owe for things the company already sold. If a company's receivables grow much faster than its sales, it may be booking sales it has not been paid for. One example is channel stuffing, where extra product is shipped to distributors on long payment terms at quarter end. Slower-paying customers or one big late order look the same, so a high DSRI means "read the filing", not "fraud".
+
+- days sales in receivables = receivables / sales * 365
+- DSRI = (receivables this year / sales this year) / (receivables last year / sales last year)
+
+The index compares a company to its own last year because every business has its own normal. A distributor may always wait 60 days to be paid and a grocer 5 days. Only a change from the company's own normal tells you something. The plan's example (sales up 12 percent, receivables up 42 percent) gives about 1.27 and is one of the tests.
+
+Source for the definition: Beneish (1999), "The Detection of Earnings Manipulation", Financial Analysts Journal 55(5).
+
+### Provisional marker
+
+A DSRI above 1.15 shows `PROVISIONAL >1.15`. That is the threshold the plan's Day 5 will alert on. It is a placeholder until Day 5 and no alert text exists yet. Exactly 1.15 is not marked.
+
+Beneish's own average DSRI for manipulators and for other companies is not included here. I could only find those figures on secondary websites and could not open the paper itself, so I left them out rather than quote them unchecked. Add them after reading Table 2 of the paper.
+
+### Which number is which
+
+- Sales is a full-year duration fact (350 to 380 days). Quarterly and 9-month facts are dropped.
+- Receivables is a balance sheet snapshot on the last day of the fiscal year (`instant=True` in the Day 1 helper).
+- Sales and receivables are matched by exact period end date.
+
+### Tag fallback lists
+
+`SALES_CONCEPTS`, best first: `RevenueFromContractWithCustomerExcludingAssessedTax`, `RevenueFromContractWithCustomerIncludingAssessedTax`, `Revenues`, `SalesRevenueNet`. `SalesRevenueGoodsNet` is left out because it counts goods only.
+
+`RECEIVABLE_CONCEPTS`, best first: `AccountsReceivableNetCurrent`, `AccountsReceivableNetCurrentAndNoncurrent`, `ReceivablesNetCurrent`, `AccountsNotesAndLoansReceivableNetCurrent`, `AccountsAndNotesReceivableNet`, `AccountsReceivableNet`, `AccountsAndOtherReceivablesNetCurrent`, `PremiumsAndOtherReceivablesNet`.
+
+Rule: use the first tag that has a value for every year shown, so all years share one definition. Example: Pfizer filed `RevenueFromContractWithCustomerExcludingAssessedTax` through 2023 only, and that tag is smaller than total revenue (73.6B against 81.3B for 2021). Pfizer's newest four years are covered by `Revenues`, so that tag is used for all four. If no single tag covers every year, each year takes the first tag that has it and the output says "tag changed between years". Real data does not always make this safe, see the quirks below.
+
+The year ends come from walking back one year at a time from the newest sales period end (350 to 380 days per step). Old leftover tags (Caterpillar's `SalesRevenueNet` stops in 2017) cannot add years.
+
+### Four years of history for three DSRI values
+
+Each DSRI needs this year and last year, so 4 year-ends give 3 DSRI values. The oldest row always shows `n/a (needs prior year)`. If the SEC data has fewer years or a gap, the script prints a note saying how many DSRI values it could build.
+
+### Statuses
+
+- `ok`: DSRI at or below 1.15.
+- `PROVISIONAL >1.15`: see above.
+- `(low receivables, noisy)` is added when receivables are under 15 days of sales. The 15 day cutoff is my own rule of thumb, not from the paper. A cash or card seller (Costco is about 4 days) can move its DSRI by 10 percent with a small dollar change. The marker is still shown so nothing is hidden.
+- `n/m (financial)`: same tag-based test as Day 2. Banks and insurers do not have receivables in the usual sense, so the DSRI column shows `n/m`. The sales and receivables columns still print so you can see what was found.
+- `n/a (no receivables)`, `n/a (no sales)`, `n/a (prior year unusable)`: the data is missing, zero or negative. The script never prints a zero or divides by zero.
+
+### Known quirks
+
+- Restatements. The latest filed number for each year is used (same as Day 1 and Day 2). When that differs from the first filed number by more than 1 percent, a `restated` note is printed. For example AIG's 2022 revenue went from 56.4B to 30.0B and Honeywell's 2023 sales from 36.7B to 33.0B (spin-off and accounting changes). Sales and receivables for the oldest years can come from different filings, so around a restatement the oldest DSRI can mix two bases.
+- Fiscal year labels. Kroger's filings carry inconsistent `fy` values in the SEC data (two different years are labeled 2025). When labels do not go up by exactly one per year, the whole company is labeled by the date rule from Day 1 and a note says so.
+- Financial detection is shared with Day 2 and is a tag test. Cisco and Deere report a `LoansAndLeasesReceivableNetReportedAmount` fact (customer financing) so they show `n/m (financial)` although they are mostly ordinary businesses. Their days sales figures still print.
+- MetLife files `RevenueFromContractWithCustomerExcludingAssessedTax` (2.4B, a small piece of its revenue) and a small `AccountsReceivableNet`. Because the rule picks the first tag that covers every year, the printed sales and receivables are not MetLife's total revenue or premiums receivable. It shows `n/m (financial)` anyway.
+- Lockheed Martin's `ReceivablesNetCurrent` is small because most of what the government owes sits in "contract assets", a separate line. DSRI on receivables alone understates that exposure.
+- Deere's sales tag is `Revenues`, which includes finance income, and its trade receivables exclude financing receivables.
